@@ -1,7 +1,7 @@
 import fitz  # PyMuPDF
 import io
 import os
-import google.generativeai as genai
+from google import genai
 from typing import List, Tuple
 
 def extract_text(file_bytes: bytes) -> Tuple[str, int]:
@@ -9,11 +9,10 @@ def extract_text(file_bytes: bytes) -> Tuple[str, int]:
     doc = fitz.open(stream=file_bytes, filetype="pdf")
     pages = []
     
-    vision_model = None
+    gemini_client = None
     if os.getenv("GEMINI_API_KEY") and os.getenv("GEMINI_API_KEY") != "your_gemini_key_here":
         try:
-            genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-            vision_model = genai.GenerativeModel("gemini-1.5-flash")
+            gemini_client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
             print("👁️ Vision RAG enabled for image extraction.")
         except Exception as e:
             print("Vision setup failed:", e)
@@ -21,19 +20,22 @@ def extract_text(file_bytes: bytes) -> Tuple[str, int]:
     for page in doc:
         page_text = page.get_text().strip()
         
-        if vision_model:
+        if gemini_client:
             for img in page.get_images(full=True):
                 try:
                     xref = img[0]
                     base_image = doc.extract_image(xref)
                     image_bytes = base_image["image"]
                     ext = base_image["ext"]
-                    if ext == "jpeg": ext = "jpeg" # fix mime type just in case
+                    mime_type = f"image/{ext if ext != 'jpeg' else 'jpeg'}"
                     
-                    res = vision_model.generate_content([
-                        "Describe the contents of this image in detail so it can be indexed and searched by text.",
-                        {"mime_type": f"image/{ext}", "data": image_bytes}
-                    ])
+                    res = gemini_client.models.generate_content(
+                        model="gemini-1.5-flash",
+                        contents=[
+                            "Describe the contents of this image in detail so it can be indexed and searched by text.",
+                            {"mime_type": mime_type, "data": image_bytes}
+                        ]
+                    )
                     desc = res.text.strip()
                     if desc:
                         page_text += f"\n\n[IMAGE DESCRIPTION: {desc}]\n"

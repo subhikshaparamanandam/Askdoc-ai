@@ -1,28 +1,28 @@
-import google.generativeai as genai
+from google import genai
 import numpy as np
 from dotenv import load_dotenv
 from typing import List
 import os
 
 load_dotenv()
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 # Discover available embedding models and pick the best one
 def _get_embed_model():
     try:
-        models = [
-            m.name for m in genai.list_models()
-            if "embedContent" in m.supported_generation_methods
+        models = client.models.list()
+        available = [
+            m.name for m in models
+            if m.supported_actions and "embed_content" in [a.lower() for a in m.supported_actions]
         ]
-        # Prefer text-embedding-004, then gemini-embedding variants
+        # Prefer text-embedding-004, then embedding-001
         for preferred in ["models/text-embedding-004", "models/embedding-001"]:
-            if preferred in models:
+            if preferred in available:
                 return preferred
-        # Fall back to first available embedding model
-        if models:
-            return models[0]
-    except Exception:
-        pass
+        if available:
+            return available[0]
+    except Exception as e:
+        print(f"Error listing models: {e}")
     return "models/text-embedding-004"
 
 EMBED_MODEL = _get_embed_model()
@@ -37,25 +37,35 @@ def _safe_cosine(a, b):
         return 0.0
 
 def embed_texts(texts: List[str]) -> List[List[float]]:
-    """Embed a list of strings one-by-one for API compatibility."""
-    embeddings = []
-    for text in texts:
-        result = genai.embed_content(
+    """Embed a list of strings."""
+    try:
+        res = client.models.embed_content(
             model=EMBED_MODEL,
-            content=text,
-            task_type="retrieval_document"
+            contents=texts,
+            config={"task_type": "RETRIEVAL_DOCUMENT"}
         )
-        embeddings.append(result["embedding"])
-    return embeddings
+        return [e.values for e in res.embeddings]
+    except Exception as e:
+        print(f"Embedding failed: {e}")
+        # Individual fallback if batch fails
+        embeddings = []
+        for text in texts:
+            r = client.models.embed_content(
+                model=EMBED_MODEL,
+                contents=text,
+                config={"task_type": "RETRIEVAL_DOCUMENT"}
+            )
+            embeddings.append(r.embeddings[0].values)
+        return embeddings
 
 def embed_query(query: str) -> List[float]:
     """Embed a single search query."""
-    result = genai.embed_content(
+    res = client.models.embed_content(
         model=EMBED_MODEL,
-        content=query,
-        task_type="retrieval_query"
+        contents=query,
+        config={"task_type": "RETRIEVAL_QUERY"}
     )
-    return result["embedding"]
+    return res.embeddings[0].values
 
 def top_k_chunks(query_embedding: List[float],
                   chunk_embeddings: List[List[float]],
